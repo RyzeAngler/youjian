@@ -4,17 +4,15 @@
 
 ## 在本机启动
 
-准备 Node.js 22 LTS、npm、Python 3.11 或更高版本，以及 uv。在仓库根目录执行以下命令。前两行安装并构建前端，FastAPI 将在同一个端口提供网页和 API。
+准备 Node.js 22 LTS、npm 和 uv，后端使用 Python 3.11 或更高版本。在仓库根目录运行：
 
 ```sh
-npm --prefix frontend ci
-npm --prefix frontend run build
-cd backend
-uv sync --locked
-uv run --locked uvicorn youjian.main:app --app-dir src --host 127.0.0.1 --port 8000
+./start.sh
 ```
 
-打开[聊天页](http://127.0.0.1:8000/)，进入右上角的「设置」→「AI 服务」。先填写对话模型的接口地址、模型名和 API Key，保存并测试，即可开始文字聊天。录音输入需配置语音识别，收听角色语音需配置语音合成，图片和短视频分别使用各自的生成服务。点击图片或视频服务的「测试」会提交真实请求，供应商可能计费。
+脚本按锁文件准备依赖，构建前端，然后由 FastAPI 在同一个端口提供网页和 API。打开[聊天页](http://127.0.0.1:8765/)，按 Ctrl+C 可停止本次启动的服务。已有实例在该地址运行时，再次执行会显示它的地址。需要换端口时可用 `YOUJIAN_PORT=9000 ./start.sh`。同一份数据目录同时运行一个实例。
+
+进入右上角的「设置」→「AI 服务」。先填写对话模型的接口地址、模型名和 API Key，保存并测试，即可开始文字聊天。录音输入需配置语音识别，收听角色语音需配置语音合成，图片和短视频分别使用各自的生成服务。点击图片或视频服务的「测试」会提交真实请求，供应商可能计费。
 
 ## 配置与使用
 
@@ -42,7 +40,7 @@ uv run --locked uvicorn youjian.main:app --app-dir src --host 127.0.0.1 --port 8
 
 ## 开发与联调
 
-后端运行在 8000 端口时，另开终端从仓库根目录执行 `npm --prefix frontend run dev`，Vite 会将 API 请求转发给 FastAPI。
+需要前端热更新时，在 8000 端口空闲的情况下用 `YOUJIAN_PORT=8000 ./start.sh` 启动后端，再从仓库根目录运行 `npm --prefix frontend run dev`。Vite 会把开发页面的 API 请求转发给 8000 端口。
 
 在 `backend/` 下执行 `uv run --locked pytest` 运行回归测试。测试使用独立数据目录和本地供应商响应样例。
 
