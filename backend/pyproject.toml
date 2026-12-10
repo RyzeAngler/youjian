@@ -5,10 +5,31 @@ description = "又见陪伴聊天后端"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
+    "filelock>=3.13,<4",
+    "httpx[socks]>=0.28,<1",
     "langgraph>=1,<2",
+    "pillow>=11,<14",
     "python-multipart>=0.0.20,<1",
+    "tzdata>=2025.1",
     "uvicorn>=0.30,<1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.9,<1",
 ]
 
 [tool.uv]
 package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]
