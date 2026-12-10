@@ -265,13 +265,10 @@ paths:
                 timezone: Asia/Shanghai
                 persona:
                   name: 小满
-                  avatar_url: null
                   description: 讲话简短，爱做饭，遇到烦心事先听对方说完。
                   dialogue_examples:
                     - user: 今天面试答得一团糟。
                       assistant: 哪一段让你觉得糟呀？慢慢说，我听着。
-                  appearance: null
-                  reference_image_url: null
                 services:
                   llm: { base_url: null, model: null, has_api_key: false }
                   stt: { base_url: null, model: null, has_api_key: false }
@@ -311,6 +308,57 @@ paths:
               schema: { $ref: '#/components/schemas/SettingsView' }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationError' }
+  /settings/persona/avatar:
+    get:
+      tags: [Settings]
+      operationId: getPersonaAvatar
+      summary: 读取当前角色头像
+      description: 首次使用返回应用自带的默认头像。聊天页和设置页均从此资源读取图片。
+      responses:
+        '200':
+          description: 当前头像的图片内容，Content-Type 与实际格式一致。
+          headers:
+            Cache-Control: { required: true, schema: { type: string, const: no-store } }
+          content:
+            image/jpeg: {}
+            image/png: {}
+            image/webp: {}
+    put:
+      tags: [Settings]
+      operationId: replacePersonaAvatar
+      summary: 用本地图片替换角色头像
+      description: 保存成功后，新头像立即可读并在重启后保留。重复上传同一文件得到相同头像。上传或校验失败时保留原头像。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 一张可解码的 JPEG、PNG 或 WebP 图片，最大 5 MiB。
+            encoding:
+              file: { contentType: 'image/jpeg, image/png, image/webp' }
+      responses:
+        '204':
+          description: 头像已替换，可重新读取图片。
+        '413':
+          description: 头像文件超过 5 MiB。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: avatar_too_large, message: 请选择不超过 5 MiB 的头像图片。 }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422':
+          description: 缺少文件、文件为空或无法解码为图片。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: invalid_avatar, message: 无法读取头像，请重新选择图片。 }
   /settings/services/{service}/checks:
     parameters:
       - name: service
@@ -501,9 +549,6 @@ components:
       minProperties: 1
       properties:
         name: { type: string, minLength: 1 }
-        avatar_url:
-          $ref: '#/components/schemas/HttpUrlOrNull'
-          description: 用户可填写浏览器可访问的头像地址。null 使用默认头像。
         description:
           type: string
           minLength: 1
@@ -511,18 +556,11 @@ components:
         dialogue_examples:
           type: array
           items: { $ref: '#/components/schemas/DialogueExample' }
-        appearance:
-          type: [string, 'null']
-          minLength: 1
-          description: 生成角色照片或视频时可用的外貌描述。
-        reference_image_url:
-          $ref: '#/components/schemas/HttpUrlOrNull'
-          description: 用户提供的参考图地址，可用于支持参考图的生成服务。
     PersonaView:
       allOf:
         - { $ref: '#/components/schemas/PersonaPatch' }
         - type: object
-          required: [name, avatar_url, description, dialogue_examples, appearance, reference_image_url]
+          required: [name, description, dialogue_examples]
     SettingsView:
       type: object
       additionalProperties: false
