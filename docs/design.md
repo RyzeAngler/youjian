@@ -182,4 +182,4 @@ flowchart LR
 
 ### 运行依赖
 
-前端运行时使用 React 和 React Router，TypeScript、Vite 和 Tailwind CSS 参与构建。后端通过 FastAPI 提供同源 HTTP 接口，Pydantic 校验输入和模型输出，按服务配置使用 OpenAI 或方舟 SDK、HTTP 或 WebSocket 客户端调用上游。依赖版本见[前端清单](../frontend/package.json)与[后端清单](../backend/pyproject.toml)。请求字段、错误码和分页参数见 [OpenAPI 契约](openapi.yaml)，录音失败、媒体降级等联调场景见[聊天联调流程](chat-flows.md)。
+前端运行时使用 React 和 React Router，TypeScript、Vite 和 Tailwind CSS 参与构建。后端通过 FastAPI 提供同源 HTTP 接口，Pydantic 校验输入和模型输出，按服务配置使用 OpenAI 或方舟 SDK、HTTP 或 WebSocket 客户端调用上游。依赖版本见[前端清单](../frontend/package.json)与[后端清单](../backend/pyproject.toml)。请求字段、错误码和分页参数见 [OpenAPI 契约](openapi.yaml)。录音、短视频和服务未配置的验证步骤见[作业验收指南](reviewer-guide.md#3-快速验证)。

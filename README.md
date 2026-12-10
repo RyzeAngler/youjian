@@ -136,12 +136,8 @@ rg -F '<消息 ID>' backend/data/logs/system.log*
 
 | 文档 | 内容 |
 | --- | --- |
+| [作业验收指南](docs/reviewer-guide.md) | 启动与模型配置、快速验收、17 轮手工测试和实测截图 |
 | [系统架构](docs/architecture.md) | C4 系统上下文、容器、后端组件和视频适配器代码结构 |
 | [前后端设计](docs/design.md) | 页面状态、消息收发、记忆回访、模块依赖与设计模式 |
 | [模型与工具协议](docs/model-protocol.md) | 媒体工具的请求与回执、结构化结果的字段、错误处理及验收方法 |
 | [OpenAPI 契约](docs/openapi.yaml) | 请求字段、上传限制、错误码和分页规则 |
-| [聊天联调流程](docs/chat-flows.md) | 打开聊天、发送录音、主动问候及服务失败时的界面行为 |
-| [语音实测](docs/voice-e2e.md) · [图片与视频实测](docs/media-e2e.md) | 本机联调记录、模型设置和成品验证步骤 |
-| [17 轮手工测试](docs/virtual-girlfriend-manual-scenario.md) | 一段包含上下文、称呼更正、事件改期和回访的完整对话 |
-
-最初的界面方案保存在[前端规格](docs/youjian_frontend_spec.md)和 [HTML 原型](docs/youjian.html)中。当前设置字段与开关行为以接口契约和联调流程为准。

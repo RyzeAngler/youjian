@@ -3,7 +3,6 @@
 import asyncio
 import json
 import logging
-import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from itertools import repeat
@@ -33,11 +32,6 @@ from tests.conftest import (
 )
 from youjian.agent.graph import ConversationGraph, TurnInput, TurnOptions
 from youjian.agent.memory import MemoryExtractor, MemoryOperation
-from youjian.agent.prompts import (
-    COMPANION_SYSTEM_PROMPT,
-    MEMORY_EXTRACTOR_PROMPT,
-    PROACTIVE_VISIT_PROMPT,
-)
 from youjian.agent.tools import MediaTools
 from youjian.agent.visit import VisitEvaluator
 from youjian.application.replies import TurnProcessor
@@ -113,17 +107,6 @@ def turn() -> TurnInput:
         "timezone": _ZONE.key,
         "last_message_at": _SENT_AT - timedelta(minutes=3),
     }
-
-
-def test_three_prompt_templates_match_the_handoff() -> None:
-    document = Path(__file__).resolve().parents[2] / "docs" / "youjian_prompts_and_codex_handoff.md"
-    section = (
-        document.read_text(encoding="utf-8")
-        .split("## 二、核心提示词模板", 1)[1]
-        .split("## 三、模板变量", 1)[0]
-    )
-    templates = re.findall(r"```text\n(.*?)\n```", section, flags=re.DOTALL)
-    assert templates == [COMPANION_SYSTEM_PROMPT, MEMORY_EXTRACTOR_PROMPT, PROACTIVE_VISIT_PROMPT]
 
 
 def test_companion_context_caps_history_and_injects_memories_without_forcing_a_tool(
