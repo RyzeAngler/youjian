@@ -1,0 +1,681 @@
+openapi: 3.1.1
+info:
+  title: 又见 · 陪伴聊天接口
+  version: 0.1.0
+  description: |
+    本契约供同源的 Web 前端和 FastAPI 后端联调。本地单用户、单角色 Demo 在启动时准备一个稳定的会话，数据跨浏览器重开与服务重启保存。
+    服务端保存供应商密钥并调用模型。浏览器通过本 API 收发消息、读取记忆与媒体、修改设置。所有日期时间均带时区偏移。
+servers:
+  - url: /api/v1
+tags:
+  - { name: Conversations, description: 会话与访问记录 }
+  - { name: Messages, description: 用户消息和角色回复 }
+  - { name: Memories, description: 跨会话保留的当前记忆 }
+  - { name: Media, description: 图片、录音和短视频内容 }
+  - { name: Settings, description: 角色、聊天偏好和五项服务的配置 }
+paths:
+  /conversations:
+    get:
+      tags: [Conversations]
+      operationId: listConversations
+      summary: 读取当前用户的会话
+      description: 本地单用户 Demo 在首次启动时预置一个角色和一个会话。此接口只读，前端从响应中取得会话 ID。
+      responses:
+        '200':
+          description: 当前用户可以进入的会话。
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Conversation' }
+              example:
+                items:
+                  - id: 76b915cf-dba7-4ea2-9c73-f12bb4d9fc40
+                    character_name: 小满
+  /conversations/{conversation_id}/visits:
+    parameters:
+      - in: path
+        name: conversation_id
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Conversations]
+      operationId: createConversationVisit
+      summary: 记录一次进入聊天页的访问
+      description: |
+        首次打开或重新进入会话时调用，无需请求体。服务端按用户时区查找已到跟进时间、仍有效且未问候过的事件。本次最多生成一条问候，作为一条助手消息追加到会话，按当前文字或语音偏好返回相应消息内容。
+        问候消息与事件的已跟进标记一起提交。两个窗口同时进入、刷新或请求重放都只会为同一事件生成一次成功问候。该事件已改期或取消时，按最新状态判断。本次没有产生问候时，greeting_message_id 为 null。
+        如果问候的所有渠道均失败，追加 error 提示，greeting_message_id 为 null，事件保留到下次访问重试。文字与语音部分成功时保留已生成的内容和相应失败提示。服务端返回前已提交本次访问及其消息。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 客户端为一次进入动作生成的 UUID。网络重试复用此值。服务端为该会话的同一动作重放原有成功响应。
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: 已记录访问。通过消息列表读取实际问候内容。
+          headers:
+            Location:
+              required: true
+              schema: { type: string, format: uri-reference }
+              example: /api/v1/conversations/76b915cf-dba7-4ea2-9c73-f12bb4d9fc40/visits/f8d48cf1-8e3e-4264-ba61-09d94cd74302
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationVisit' }
+              example:
+                id: f8d48cf1-8e3e-4264-ba61-09d94cd74302
+                created_at: '2026-12-17T09:00:00+08:00'
+                greeting_message_id: a667ddbc-51d3-4c0a-a712-0975a8f6e4ef
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /conversations/{conversation_id}/messages:
+    parameters:
+      - in: path
+        name: conversation_id
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Messages]
+      operationId: listConversationMessages
+      summary: 读取最近消息、历史消息或新增消息
+      description: |
+        不带游标返回最近一页。before 和 after 互斥，游标仅在本会话有效。before 取边界之前、紧邻边界的一页。after 取边界之后、最早提交的一页。所有结果都按提交顺序从旧到新排列，边界消息本身不再返回。
+        消息一经公开即不可变。语音、图片、视频若较晚完成，另行追加消息。游标以持久化提交顺序为准，可区分同一时间戳的消息。加载历史使用 older_cursor，轮询新增使用 newer_cursor。向前翻页时保留原有轮询游标。
+        has_more 表示请求方向上还有消息：首次和 before 查询表示还有更早的消息，after 查询表示还有更新的消息。after 查询遇到 has_more 为 true 时，用此次 newer_cursor 继续读，直到追平。
+      parameters:
+        - in: query
+          name: before
+          description: 传入上一页的 older_cursor，读取更早消息。
+          schema: { type: string, minLength: 1 }
+        - in: query
+          name: after
+          description: 传入上次追踪新消息的 newer_cursor，读取新增消息。
+          schema: { type: string, minLength: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        '200':
+          description: 一页消息及下一步可用的游标。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessagePage' }
+              example:
+                items:
+                  - id: a667ddbc-51d3-4c0a-a712-0975a8f6e4ef
+                    role: assistant
+                    created_at: '2026-12-17T09:00:00+08:00'
+                    reply_to_message_id: null
+                    parts:
+                      - type: text
+                        text: 昨天那场面试聊得怎么样呀？
+                older_cursor: cursor-older-example
+                newer_cursor: cursor-newer-example
+                has_more: false
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+    post:
+      tags: [Messages]
+      operationId: createConversationMessage
+      summary: 新增一条用户文字或语音消息
+      description: |
+        文字使用 application/json，录音使用 multipart/form-data 的 audio 字段。语音识别成功后，用户语音消息以 audio 和 text 两部分保存原始录音及转写。用户气泡默认展示录音，可展开查看转写。即使设置为仅语音回复，自己的输入仍带可查看的转写。识别未配置或调用失败时整次发送失败，不创建用户消息。
+        201 表示用户消息和待处理回复已在同一次事务中持久化。即使在应答后、执行生成前重启，后端也会从待处理记录恢复，将每个逻辑结果最多追加一次。若只丢失 HTTP 响应，重放同一请求即可取回原来的 201 和消息 ID。客户端从已有读游标拉取新增消息，按消息 ID 合并。回复可包含文本、音频或两者，角色应邀或主动发送的图片、短视频也是助手消息。同一用户输入触发的助手消息均以 reply_to_message_id 关联该输入。
+        接受用户消息后出现的生成失败写入本会话的一条 error 内容，关联原消息。已成功的内容保留。重试成功的 POST 返回同一条用户消息，不会再次进行语音识别、更新记忆或生成回复。
+        同一会话同一提交动作的相同键只对应一次发送，内容不同返回 409。并发重复提交在首个请求完成前可返回 409，客户端稍后以原键重试。首次请求在消息落库前失败时可用原键安全重试。
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 客户端为这一条发送动作生成的 UUID。在超时或断网重试时复用。
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TextMessageInput' }
+            example:
+              text: 我下周三有个面试，有点慌。
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [audio]
+              properties:
+                audio:
+                  type: string
+                  format: binary
+                  description: 单段录音原始文件，最大 20 MiB。浏览器可携带编解码器参数。
+            encoding:
+              audio:
+                contentType: 'audio/webm, audio/mp4, audio/ogg, audio/wav'
+      responses:
+        '201':
+          description: 用户消息已创建，后续回复通过 GET 消息列表取得。
+          headers:
+            Location:
+              required: true
+              schema: { type: string, format: uri-reference }
+              example: /api/v1/conversations/76b915cf-dba7-4ea2-9c73-f12bb4d9fc40/messages/32f8743e-13a1-4768-bbcf-7ca4b22fedbc
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+              example:
+                id: 32f8743e-13a1-4768-bbcf-7ca4b22fedbc
+                role: user
+                created_at: '2026-12-10T14:30:00+08:00'
+                reply_to_message_id: null
+                parts:
+                  - type: text
+                    text: 我下周三有个面试，有点慌。
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /memories:
+    get:
+      tags: [Memories]
+      operationId: listMemories
+      summary: 列出角色对当前用户的有效记忆
+      description: 按 updated_at 从新到旧返回。用户改口后，同一事实展示更新后的内容。没有记忆时返回空数组。
+      responses:
+        '200':
+          description: 当前记忆列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemoryList' }
+              example:
+                items:
+                  - id: bb7e9079-36c9-4217-ac09-66e89cd5659d
+                    kind: fact
+                    fact: 现在住在上海。
+                    updated_at: '2026-12-10T03:00:00Z'
+  /media/{media_id}:
+    parameters:
+      - name: media_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Media]
+      operationId: getMedia
+      summary: 获取媒体内容
+      description: |
+        前端可把消息中的 url 直接用作图片、音频或视频元素的 src。成功响应使用实际文件的 Content-Type。
+        支持单个 bytes 范围，包含从指定位置到结尾及后缀范围。有效单范围返回 206，
+        有效但超出文件边界且无可返回字节时返回 416。其他范围单位、多范围或格式错误时忽略 Range，返回完整文件。
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema: { type: string }
+          example: bytes=0-1023
+      responses:
+        '200':
+          description: 完整文件。Content-Length 为文件字节数。
+          headers:
+            Accept-Ranges: { required: true, schema: { type: string, const: bytes } }
+            Content-Length: { required: true, schema: { type: integer, minimum: 0 } }
+          content:
+            image/*: {}
+            audio/*: {}
+            video/*: {}
+        '206':
+          description: 返回请求范围内的文件字节。Content-Length 为本段长度。
+          headers:
+            Accept-Ranges: { required: true, schema: { type: string, const: bytes } }
+            Content-Range: { required: true, schema: { type: string }, example: 'bytes 0-1023/8192' }
+            Content-Length: { required: true, schema: { type: integer, minimum: 1 } }
+          content:
+            image/*: {}
+            audio/*: {}
+            video/*: {}
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416':
+          description: 单个字节范围无法满足。响应头携带文件实际长度。
+          headers:
+            Content-Range: { required: true, schema: { type: string }, example: 'bytes */8192' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /settings:
+    get:
+      tags: [Settings]
+      operationId: getSettings
+      summary: 获取当前设置
+      description: 读取已保存的五项服务、角色和聊天偏好。每项服务仅返回密钥配置状态。首次使用预置角色，回复方式默认为 text，时区默认为 Asia/Shanghai。
+      responses:
+        '200':
+          description: 脱敏后的完整设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsView' }
+              example:
+                reply_mode: text
+                voice_id: null
+                timezone: Asia/Shanghai
+                persona:
+                  name: 小满
+                  avatar_url: null
+                  description: 讲话简短，爱做饭，遇到烦心事先听对方说完。
+                  dialogue_examples:
+                    - user: 今天面试答得一团糟。
+                      assistant: 哪一段让你觉得糟呀？慢慢说，我听着。
+                  appearance: null
+                  reference_image_url: null
+                services:
+                  llm: { base_url: null, model: null, has_api_key: false }
+                  stt: { base_url: null, model: null, has_api_key: false }
+                  tts: { base_url: null, model: null, has_api_key: false }
+                  image: { base_url: null, model: null, has_api_key: false }
+                  video: { base_url: null, model: null, has_api_key: false }
+    patch:
+      tags: [Settings]
+      operationId: updateSettings
+      summary: 局部更新设置
+      description: |
+        按对象字段递归合并。省略的字段保留原值，数组整体替换。可空字段传 null 即清除该值。
+        API Key 写入后仅以 has_api_key 返回。客户端可在首次设置时提交浏览器 IANA 时区。
+        全部字段校验通过后一次性保存。保存配置不触发供应商调用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsPatch' }
+            examples:
+              changeReplies:
+                summary: 切换到文字与语音并指定音色
+                value: { reply_mode: both, voice_id: warm-01 }
+              configureModel:
+                summary: 指定对话模型服务，保留已设置的密钥
+                value:
+                  services:
+                    llm: { base_url: 'https://example.com/v1', model: 'chat-model' }
+              clearVideoKey:
+                summary: 仅清除视频服务密钥
+                value: { services: { video: { api_key: null } } }
+      responses:
+        '200':
+          description: 更新后脱敏的完整设置
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsView' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /settings/services/{service}/checks:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { $ref: '#/components/schemas/ServiceName' }
+    post:
+      tags: [Settings]
+      operationId: checkService
+      summary: 提交一次单项服务检查
+      description: |
+        使用已保存设置，仅调用指定服务。llm 使用短文本，stt 使用内置短录音，tts 用当前音色合成一句试听。
+        image 和 video 向供应商提交最小生成请求，供应商接受请求后返回检查成功。它们的检查结果表示请求被接受。
+        可能产生供应商调用费用。结果同步返回，不写入聊天记录或用户记忆。
+      responses:
+        '200':
+          description: 指定检查成功，语音合成检查另返回可播放的示例。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceCheckResult' }
+              examples:
+                textModel:
+                  value: { service: llm, status: ok }
+                previewVoice:
+                  value:
+                    service: tts
+                    status: ok
+                    sample_audio:
+                      id: 645cbb55-804e-43bc-9dca-c7fefaf5902b
+                      url: /api/v1/media/645cbb55-804e-43bc-9dca-c7fefaf5902b
+                      mime_type: audio/mpeg
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+components:
+  schemas:
+    Conversation:
+      type: object
+      additionalProperties: false
+      required: [id, character_name]
+      properties:
+        id: { type: string, format: uuid }
+        character_name: { type: string, minLength: 1 }
+    ConversationVisit:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, greeting_message_id]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        greeting_message_id:
+          type: [string, 'null']
+          format: uuid
+          description: 本次实际追加的问候消息 ID。没有新增问候时为 null。
+    TextMessageInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          pattern: '\S'
+          description: 文字至少包含一个非空白字符。
+    Message:
+      type: object
+      additionalProperties: false
+      required: [id, role, created_at, reply_to_message_id, parts]
+      properties:
+        id: { type: string, format: uuid }
+        role: { type: string, enum: [user, assistant] }
+        created_at: { type: string, format: date-time }
+        reply_to_message_id:
+          type: [string, 'null']
+          format: uuid
+          description: 关联的用户消息 ID。用户输入和访问触发的主动问候均为 null。
+        parts:
+          type: array
+          minItems: 1
+          description: 按显示顺序排列。同一段回复选择文字和语音时，成功的 text、audio 部分可在一条消息内呈现。
+          items:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [type, text]
+                properties:
+                  type: { type: string, const: text }
+                  text: { type: string, minLength: 1 }
+              - type: object
+                additionalProperties: false
+                required: [type, media]
+                properties:
+                  type: { type: string, enum: [audio, image, video] }
+                  media: { $ref: '#/components/schemas/MediaRef' }
+              - type: object
+                additionalProperties: false
+                required: [type, error]
+                properties:
+                  type: { type: string, const: error }
+                  error: { $ref: '#/components/schemas/Error' }
+    MessagePage:
+      type: object
+      additionalProperties: false
+      required: [items, older_cursor, newer_cursor, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Message' }
+          description: 边界范围内按持久化顺序升序排列的消息。
+        older_cursor:
+          type: [string, 'null']
+          minLength: 1
+          description: 非空页首条消息的游标，空页为 null。
+        newer_cursor:
+          type: string
+          minLength: 1
+          description: 非空页末条消息的游标。首次读取空会话时返回可追踪首条新增消息的起点。空的 after 或 before 页沿用请求游标。
+        has_more:
+          type: boolean
+          description: 沿当前查询方向是否还有下一页。首次读取指更早，after 查询指更新。
+    ServiceName:
+      type: string
+      enum: [llm, stt, tts, image, video]
+    ReplyMode:
+      type: string
+      enum: [text, audio, both]
+      description: 角色回复模式。用户可在三种模式下输入文字或录音。
+    TimeZone:
+      type: string
+      minLength: 1
+      description: IANA 时区名称，用于将「下周三」等相对时间转换成当地日期。
+      examples: [Asia/Shanghai]
+    HttpUrlOrNull:
+      type: [string, 'null']
+      format: uri
+      pattern: '^https?://'
+    ServiceConfigView:
+      type: object
+      additionalProperties: false
+      required: [base_url, model, has_api_key]
+      properties:
+        base_url: { $ref: '#/components/schemas/HttpUrlOrNull' }
+        model: { type: [string, 'null'], minLength: 1 }
+        has_api_key: { type: boolean, readOnly: true }
+    ServiceConfigPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        base_url: { $ref: '#/components/schemas/HttpUrlOrNull' }
+        model: { type: [string, 'null'], minLength: 1 }
+        api_key:
+          type: [string, 'null']
+          format: password
+          writeOnly: true
+          minLength: 1
+          description: 写入新密钥。传 null 清除，省略沿用原值。
+    ServiceConfigsView:
+      type: object
+      additionalProperties: false
+      required: [llm, stt, tts, image, video]
+      properties:
+        llm: { $ref: '#/components/schemas/ServiceConfigView' }
+        stt: { $ref: '#/components/schemas/ServiceConfigView' }
+        tts: { $ref: '#/components/schemas/ServiceConfigView' }
+        image: { $ref: '#/components/schemas/ServiceConfigView' }
+        video: { $ref: '#/components/schemas/ServiceConfigView' }
+    ServiceConfigsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        llm: { $ref: '#/components/schemas/ServiceConfigPatch' }
+        stt: { $ref: '#/components/schemas/ServiceConfigPatch' }
+        tts: { $ref: '#/components/schemas/ServiceConfigPatch' }
+        image: { $ref: '#/components/schemas/ServiceConfigPatch' }
+        video: { $ref: '#/components/schemas/ServiceConfigPatch' }
+    DialogueExample:
+      type: object
+      required: [user, assistant]
+      additionalProperties: false
+      properties:
+        user: { type: string, minLength: 1 }
+        assistant: { type: string, minLength: 1 }
+    PersonaPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1 }
+        avatar_url:
+          $ref: '#/components/schemas/HttpUrlOrNull'
+          description: 用户可填写浏览器可访问的头像地址。null 使用默认头像。
+        description:
+          type: string
+          minLength: 1
+          description: 人物背景、性格、关系和说话习惯。
+        dialogue_examples:
+          type: array
+          items: { $ref: '#/components/schemas/DialogueExample' }
+        appearance:
+          type: [string, 'null']
+          minLength: 1
+          description: 生成角色照片或视频时可用的外貌描述。
+        reference_image_url:
+          $ref: '#/components/schemas/HttpUrlOrNull'
+          description: 用户提供的参考图地址，可用于支持参考图的生成服务。
+    PersonaView:
+      allOf:
+        - { $ref: '#/components/schemas/PersonaPatch' }
+        - type: object
+          required: [name, avatar_url, description, dialogue_examples, appearance, reference_image_url]
+    SettingsView:
+      type: object
+      additionalProperties: false
+      required: [reply_mode, voice_id, timezone, persona, services]
+      properties:
+        reply_mode: { $ref: '#/components/schemas/ReplyMode' }
+        voice_id: { type: [string, 'null'], minLength: 1, description: 语音合成服务的音色标识。null 使用默认音色。 }
+        timezone: { $ref: '#/components/schemas/TimeZone' }
+        persona: { $ref: '#/components/schemas/PersonaView' }
+        services: { $ref: '#/components/schemas/ServiceConfigsView' }
+    SettingsPatch:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        reply_mode: { $ref: '#/components/schemas/ReplyMode' }
+        voice_id: { type: [string, 'null'], minLength: 1 }
+        timezone: { $ref: '#/components/schemas/TimeZone' }
+        persona: { $ref: '#/components/schemas/PersonaPatch' }
+        services: { $ref: '#/components/schemas/ServiceConfigsPatch' }
+    MemoryItem:
+      type: object
+      additionalProperties: false
+      required: [id, kind, fact, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [preference, fact, event] }
+        fact: { type: string, minLength: 1, description: 可直接展示给用户的当前事实。 }
+        updated_at: { type: string, format: date-time }
+    MemoryList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MemoryItem' }
+    MediaRef:
+      type: object
+      additionalProperties: false
+      required: [id, url, mime_type]
+      properties:
+        id: { type: string, format: uuid }
+        url:
+          type: string
+          format: uri-reference
+          pattern: '^/api/v1/media/[0-9A-Fa-f-]+$'
+          description: API 同源下以 / 开头的播放或展示地址，尾段为本对象的 id。
+          examples: [/api/v1/media/645cbb55-804e-43bc-9dca-c7fefaf5902b]
+        mime_type:
+          type: string
+          pattern: '^(audio|image|video)/[a-zA-Z0-9.+-]+$'
+          examples: [audio/mpeg, image/png, video/mp4]
+    ServiceCheckResult:
+      type: object
+      additionalProperties: false
+      required: [service, status]
+      properties:
+        service: { $ref: '#/components/schemas/ServiceName' }
+        status: { type: string, enum: [ok] }
+        sample_audio:
+          $ref: '#/components/schemas/MediaRef'
+          description: TTS 试听音频。
+      if:
+        properties:
+          service: { const: tts }
+      then:
+        required: [sample_audio]
+      else:
+        not:
+          required: [sample_audio]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9_]*$'
+          description: 供程序判断的错误码。界面展示 message。
+        message:
+          type: string
+          minLength: 1
+          description: 面向用户的原因与可行处理方式，隐去密钥及供应商原始请求。
+        service:
+          $ref: '#/components/schemas/ServiceName'
+          description: 仅服务相关的错误附带此字段。
+  responses:
+    BadRequest:
+      description: 请求参数互斥或游标无效。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: invalid_cursor
+            message: 消息游标已失效，请重新加载最近消息。
+    NotFound:
+      description: 资源不存在。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: not_found
+            message: 这条记录不存在。
+    Conflict:
+      description: 幂等键复用冲突或首个请求仍在执行。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            differentContent:
+              value: { code: idempotency_conflict, message: 这个发送标识已用于不同内容。 }
+            processing:
+              value: { code: request_in_progress, message: 此请求正在处理，请稍后使用同一标识重试。 }
+    ValidationError:
+      description: 字段、枚举、标识或请求格式不符合契约。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: invalid_input
+            message: 请检查必填字段和取值。
+    Unavailable:
+      description: 指定的 AI 服务尚未配置或暂不可用。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: service_not_configured
+            message: 请先在设置中配置语音识别服务。
+            service: stt
+    BadGateway:
+      description: 供应商调用失败。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: provider_failed
+            message: 语音识别失败，请重试或检查服务配置。
+            service: stt
+    UnsupportedMediaType:
+      description: 请求或上传文件的媒体类型不受支持。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: unsupported_media_type
+            message: 请检查提交的数据格式。
+    TooLarge:
+      description: 录音超过单次接收上限。
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: audio_too_large
+            message: 请发送不超过 20 MiB 的录音。

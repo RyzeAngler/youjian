@@ -1,0 +1,14 @@
+[project]
+name = "youjian"
+version = "0.1.0"
+description = "又见陪伴聊天后端"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "langgraph>=1,<2",
+    "python-multipart>=0.0.20,<1",
+    "uvicorn>=0.30,<1",
+]
+
+[tool.uv]
+package = false
