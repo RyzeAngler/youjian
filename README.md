@@ -136,7 +136,8 @@ rg -F '<消息 ID>' backend/data/logs/system.log*
 
 | 文档 | 内容 |
 | --- | --- |
-| [作业验收指南](docs/reviewer-guide.md) | 启动与模型配置、快速验收、17 轮手工测试和实测截图 |
+| [作业验收指南](docs/reviewer-guide.md) | 启动与模型配置、快速验收和实测截图 |
+| [17 轮手工测试](docs/virtual-girlfriend-manual-scenario.md) | 用完整对话验证上下文、称呼更正、事件改期和回访 |
 | [系统架构](docs/architecture.md) | C4 系统上下文、容器、后端组件和视频适配器代码结构 |
 | [前后端设计](docs/design.md) | 页面状态、消息收发、记忆回访、模块依赖与设计模式 |
 | [模型与工具协议](docs/model-protocol.md) | 媒体工具的请求与回执、结构化结果的字段、错误处理及验收方法 |
