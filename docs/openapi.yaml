@@ -1,9 +1,9 @@
 openapi: 3.1.1
 info:
-  title: 又见 · 陪伴聊天接口
+  title: 又见 · 虚拟女友接口
   version: 0.1.0
   description: |
-    本契约供同源的 Web 前端和 FastAPI 后端联调。本地单用户、单角色 Demo 在启动时准备一个稳定的会话，数据跨浏览器重开与服务重启保存。
+    本契约供同源的 Web 前端和 FastAPI 后端联调。用户和虚拟女友共用一个稳定的会话，对话、偏好和约定跨浏览器重开与服务重启保存。
     服务端保存供应商密钥并调用模型。浏览器通过本 API 收发消息、读取记忆与媒体、修改设置。所有日期时间均带时区偏移。
 servers:
   - url: /api/v1
@@ -36,7 +36,7 @@ paths:
               example:
                 items:
                   - id: 76b915cf-dba7-4ea2-9c73-f12bb4d9fc40
-                    character_name: 小满
+                    character_name: 小又
   /conversations/{conversation_id}/visits:
     parameters:
       - in: path
@@ -48,9 +48,9 @@ paths:
       operationId: createConversationVisit
       summary: 记录一次进入聊天页的访问
       description: |
-        首次打开或重新进入会话时调用，无需请求体。服务端按用户时区查找已到跟进时间、仍有效且未问候过的事件。本次最多生成一条问候，作为一条助手消息追加到会话，按当前文字或语音偏好返回相应消息内容。
+        首次打开或重新进入会话时调用，无需请求体。服务端按用户时区查找已到跟进时间、仍有效且未问候过的事件。本次最多生成一条问候，作为一条助手消息追加到会话。默认使用文字。开启语音并配置合成服务后，模型可改用语音问候，成功时只展示音频。
         问候消息与事件的已跟进标记一起提交。两个窗口同时进入、刷新或请求重放都只会为同一事件生成一次成功问候。该事件已改期或取消时，按最新状态判断。本次没有产生问候时，greeting_message_id 为 null。
-        如果问候的所有渠道均失败，追加 error 提示，greeting_message_id 为 null，事件保留到下次访问重试。文字与语音部分成功时保留已生成的内容和相应失败提示。服务端返回前已提交本次访问及其消息。
+        生成问候失败时，追加 error 提示，greeting_message_id 为 null，事件保留到下次访问重试。合成语音失败时保留文字问候并附错误提示。服务端返回前已提交本次访问及其消息。
       parameters:
         - name: Idempotency-Key
           in: header
@@ -87,7 +87,7 @@ paths:
       summary: 读取最近消息、历史消息或新增消息
       description: |
         不带游标返回最近一页。before 和 after 互斥，游标仅在本会话有效。before 取边界之前、紧邻边界的一页。after 取边界之后、最早提交的一页。所有结果都按提交顺序从旧到新排列，边界消息本身不再返回。
-        消息一经公开即不可变。语音、图片、视频若较晚完成，另行追加消息。游标以持久化提交顺序为准，可区分同一时间戳的消息。加载历史使用 older_cursor，轮询新增使用 newer_cursor。向前翻页时保留原有轮询游标。
+        消息一经公开即不可变。同轮照片或视频分别在成品校验后作为独立消息发布。所有选中的视觉媒体发布后才有本轮文字或语音。视觉媒体失败时发布错误并结束本轮，已经发出的媒体保留。游标以持久化提交顺序为准，可区分同一时间戳的消息。加载历史使用 older_cursor，轮询新增使用 newer_cursor。向前翻页时保留原有轮询游标。
         has_more 表示请求方向上还有消息：首次和 before 查询表示还有更早的消息，after 查询表示还有更新的消息。after 查询遇到 has_more 为 true 时，用此次 newer_cursor 继续读，直到追平。
       parameters:
         - in: query
@@ -127,8 +127,8 @@ paths:
       operationId: createConversationMessage
       summary: 新增一条用户文字或语音消息
       description: |
-        文字使用 application/json，录音使用 multipart/form-data 的 audio 字段。语音识别成功后，用户语音消息以 audio 和 text 两部分保存原始录音及转写。用户气泡默认展示录音，可展开查看转写。即使设置为仅语音回复，自己的输入仍带可查看的转写。识别未配置或调用失败时整次发送失败，不创建用户消息。
-        201 表示用户消息和待处理回复已在同一次事务中持久化。即使在应答后、执行生成前重启，后端也会从待处理记录恢复，将每个逻辑结果最多追加一次。若只丢失 HTTP 响应，重放同一请求即可取回原来的 201 和消息 ID。客户端从已有读游标拉取新增消息，按消息 ID 合并。回复可包含文本、音频或两者，角色应邀或主动发送的图片、短视频也是助手消息。同一用户输入触发的助手消息均以 reply_to_message_id 关联该输入。
+        文字使用 application/json，录音使用 multipart/form-data 的 audio 字段。语音识别成功后，用户语音消息以 audio 和 text 两部分保存原始录音及转写。用户气泡默认展示录音，可展开查看转写。角色的语音发送开关独立于用户的录音输入。识别未配置或调用失败时整次发送失败，不创建用户消息。
+        201 表示用户消息和待处理回复已在同一次事务中持久化。即使在应答后、执行生成前重启，后端也会从待处理记录恢复，将每个逻辑结果最多追加一次。若只丢失 HTTP 响应，重放同一请求即可取回原来的 201 和消息 ID。客户端从已有读游标拉取新增消息，按消息 ID 合并。角色按对话内容选择文字或语音。选中语音时，成功响应的可见内容使用 audio。本轮选中的视频和照片各自发布为独立消息，全部发布后才会出现正文或语音。同一用户输入触发的助手消息均以 reply_to_message_id 关联该输入。
         接受用户消息后出现的生成失败写入本会话的一条 error 内容，关联原消息。已成功的内容保留。重试成功的 POST 返回同一条用户消息，不会再次进行语音识别、更新记忆或生成回复。
         同一会话同一提交动作的相同键只对应一次发送，内容不同返回 409。并发重复提交在首个请求完成前可返回 409，客户端稍后以原键重试。首次请求在消息落库前失败时可用原键安全重试。
       parameters:
@@ -252,7 +252,7 @@ paths:
       tags: [Settings]
       operationId: getSettings
       summary: 获取当前设置
-      description: 读取已保存的五项服务、角色和聊天偏好。每项服务仅返回密钥配置状态。首次使用预置角色，回复方式默认为 text，时区默认为 Asia/Shanghai。
+      description: 读取已保存的五项服务、角色和聊天偏好。每项服务仅返回密钥配置状态。首次使用预置角色，时区为 Asia/Shanghai，五项服务均待配置，语音和视频开关均关闭。
       responses:
         '200':
           description: 脱敏后的完整设置
@@ -260,12 +260,13 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsView' }
               example:
-                reply_mode: text
+                voice_enabled: false
+                video_enabled: false
                 voice_id: null
                 timezone: Asia/Shanghai
                 persona:
-                  name: 小满
-                  description: 讲话简短，爱做饭，遇到烦心事先听对方说完。
+                  name: 小又
+                  description: 小又是你的虚拟女友，讲话简短，爱做饭，遇到烦心事先听你说完。
                   dialogue_examples:
                     - user: 今天面试答得一团糟。
                       assistant: 哪一段让你觉得糟呀？慢慢说，我听着。
@@ -281,7 +282,8 @@ paths:
       summary: 局部更新设置
       description: |
         按对象字段递归合并。省略的字段保留原值，数组整体替换。可空字段传 null 即清除该值。
-        API Key 写入后仅以 has_api_key 返回。客户端可在首次设置时提交浏览器 IANA 时区。
+        API Key 写入后仅以 has_api_key 返回。后端根据接口地址自动适配供应商。变更协议、主机或端口时会清除原地址的密钥，可在同一请求中写入新密钥。客户端可在首次设置时提交浏览器 IANA 时区。
+        选择音色前须配置语音合成服务。更换合成服务地址、模型或密钥时，voice_id 自动回到 null（默认音色），也可在同一请求中设置新音色。
         全部字段校验通过后一次性保存。保存配置不触发供应商调用。
       requestBody:
         required: true
@@ -290,22 +292,31 @@ paths:
             schema: { $ref: '#/components/schemas/SettingsPatch' }
             examples:
               changeReplies:
-                summary: 切换到文字与语音并指定音色
-                value: { reply_mode: both, voice_id: warm-01 }
+                summary: 允许发送语音，关闭视频发送
+                value: { voice_enabled: true, video_enabled: false }
               configureModel:
-                summary: 指定对话模型服务，保留已设置的密钥
+                summary: 配置对话服务的 API 根地址和模型标识
                 value:
                   services:
                     llm: { base_url: 'https://example.com/v1', model: 'chat-model' }
               clearVideoKey:
                 summary: 仅清除视频服务密钥
                 value: { services: { video: { api_key: null } } }
+              selectVoice:
+                summary: 使用当前语音合成服务的一个预设音色
+                value: { voice_id: zh_female_vv_uranus_bigtts }
       responses:
         '200':
           description: 更新后脱敏的完整设置
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SettingsView' }
+        '409':
+          description: 指定了音色，但当前语音合成服务的地址、模型或密钥还未配置齐全。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { code: service_not_configured, message: 请先配置语音合成服务再选择音色。, service: tts }
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '422': { $ref: '#/components/responses/ValidationError' }
   /settings/persona/avatar:
@@ -313,7 +324,7 @@ paths:
       tags: [Settings]
       operationId: getPersonaAvatar
       summary: 读取当前角色头像
-      description: 首次使用返回应用自带的默认头像。聊天页和设置页均从此资源读取图片。
+      description: 首次使用返回应用自带的 GIF 动图。聊天页和设置页均从此资源读取原图。
       responses:
         '200':
           description: 当前头像的图片内容，Content-Type 与实际格式一致。
@@ -323,11 +334,12 @@ paths:
             image/jpeg: {}
             image/png: {}
             image/webp: {}
+            image/gif: {}
     put:
       tags: [Settings]
       operationId: replacePersonaAvatar
       summary: 用本地图片替换角色头像
-      description: 保存成功后，新头像立即可读并在重启后保留。重复上传同一文件得到相同头像。上传或校验失败时保留原头像。
+      description: 保存成功后，新头像立即可读并在重启后保留。随后登记的自拍会使用新头像的首帧作为参考图。重复上传同一文件得到相同头像。上传或校验失败时保留原头像。
       requestBody:
         required: true
         content:
@@ -340,9 +352,9 @@ paths:
                 file:
                   type: string
                   format: binary
-                  description: 一张可解码的 JPEG、PNG 或 WebP 图片，最大 5 MiB。
+                  description: 一张可解码的 JPEG、PNG、GIF 或 WebP 图片，最大 5 MiB。
             encoding:
-              file: { contentType: 'image/jpeg, image/png, image/webp' }
+              file: { contentType: 'image/jpeg, image/png, image/gif, image/webp' }
       responses:
         '204':
           description: 头像已替换，可重新读取图片。
@@ -359,6 +371,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
               example: { code: invalid_avatar, message: 无法读取头像，请重新选择图片。 }
+  /settings/services/tts/voices:
+    get:
+      tags: [Settings]
+      operationId: listTtsVoices
+      summary: 列出当前合成服务可选的预设音色
+      description: 根据已保存的服务地址与模型，从后端内置的公开音色目录返回匹配项。配置不完整或没有适配目录时返回空列表。默认音色由客户端单独展示，对应 voice_id 为 null。读取列表不触发合成。
+      responses:
+        '200':
+          description: 当前服务的预设音色
+          headers:
+            Cache-Control: { required: true, schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VoiceOptions' }
+              example: { items: [{ id: zh_female_vv_uranus_bigtts, label: Vivi 2.0 }] }
   /settings/services/{service}/checks:
     parameters:
       - name: service
@@ -438,7 +465,7 @@ components:
         parts:
           type: array
           minItems: 1
-          description: 按显示顺序排列。同一段回复选择文字和语音时，成功的 text、audio 部分可在一条消息内呈现。
+          description: 按显示顺序排列。用户录音可含原音与转写；角色选择语音且合成成功时仅展示语音，不重复发送朗读稿。
           items:
             oneOf:
               - type: object
@@ -482,10 +509,6 @@ components:
     ServiceName:
       type: string
       enum: [llm, stt, tts, image, video]
-    ReplyMode:
-      type: string
-      enum: [text, audio, both]
-      description: 角色回复模式。用户可在三种模式下输入文字或录音。
     TimeZone:
       type: string
       minLength: 1
@@ -552,7 +575,7 @@ components:
         description:
           type: string
           minLength: 1
-          description: 人物背景、性格、关系和说话习惯。
+          description: 女友的背景、性格以及两个人相处和说话的习惯。
         dialogue_examples:
           type: array
           items: { $ref: '#/components/schemas/DialogueExample' }
@@ -564,9 +587,10 @@ components:
     SettingsView:
       type: object
       additionalProperties: false
-      required: [reply_mode, voice_id, timezone, persona, services]
+      required: [voice_enabled, video_enabled, voice_id, timezone, persona, services]
       properties:
-        reply_mode: { $ref: '#/components/schemas/ReplyMode' }
+        voice_enabled: { type: boolean, description: 允许角色按需发送语音，用户录音输入独立。 }
+        video_enabled: { type: boolean, description: 允许角色按需发送短视频。 }
         voice_id: { type: [string, 'null'], minLength: 1, description: 语音合成服务的音色标识。null 使用默认音色。 }
         timezone: { $ref: '#/components/schemas/TimeZone' }
         persona: { $ref: '#/components/schemas/PersonaView' }
@@ -576,11 +600,26 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        reply_mode: { $ref: '#/components/schemas/ReplyMode' }
-        voice_id: { type: [string, 'null'], minLength: 1 }
+        voice_enabled: { type: boolean, description: 允许角色按需发送语音，用户录音输入独立。 }
+        video_enabled: { type: boolean, description: 允许角色按需发送短视频。 }
+        voice_id: { type: [string, 'null'], minLength: 1, description: 从当前服务的音色列表选择 id，传 null 恢复默认音色。 }
         timezone: { $ref: '#/components/schemas/TimeZone' }
         persona: { $ref: '#/components/schemas/PersonaPatch' }
         services: { $ref: '#/components/schemas/ServiceConfigsPatch' }
+    VoiceOptions:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label]
+            properties:
+              id: { type: string, minLength: 1, description: 保存到 voice_id 的值。 }
+              label: { type: string, minLength: 1, description: 下拉列表展示的名称。 }
     MemoryItem:
       type: object
       additionalProperties: false
@@ -590,6 +629,9 @@ components:
         kind: { type: string, enum: [preference, fact, event] }
         fact: { type: string, minLength: 1, description: 可直接展示给用户的当前事实。 }
         updated_at: { type: string, format: date-time }
+        event_at: { type: [string, 'null'], format: date-time }
+        follow_up_after: { type: [string, 'null'], format: date-time }
+        status: { type: [string, 'null'], enum: [pending, followed_up, null] }
     MemoryList:
       type: object
       additionalProperties: false

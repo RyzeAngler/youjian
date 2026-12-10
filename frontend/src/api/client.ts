@@ -11,6 +11,7 @@ import type {
   ServiceName,
   Settings,
   SettingsPatch,
+  VoiceOption,
 } from './types'
 
 export class ApiError extends Error {
@@ -122,6 +123,7 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }),
+  getTtsVoices: () => requestJson<{ items: VoiceOption[] }>('/settings/services/tts/voices', { cache: 'no-store' }),
   checkService: (name: ServiceName) => requestJson<ServiceCheckResult>(
     '/settings/services/' + name + '/checks',
     { method: 'POST' },

@@ -1,102 +1,41 @@
-"""SQLite lifecycle and transaction boundaries for the single-user app."""
+"""Connection lifecycle and transaction boundaries for the single-user application."""
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS conversations (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    id TEXT NOT NULL UNIQUE
-);
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import URL, Column, Connection, Text, create_engine, event, inspect, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.pool import ConnectionPoolEntry, NullPool
+from sqlglot import exp
 
-CREATE TABLE IF NOT EXISTS settings (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    document TEXT NOT NULL
-);
+from youjian.storage.memories import import_legacy_memories
+from youjian.storage.pacing import initialize_pacing
+from youjian.storage.schema import (
+    conversations,
+    deferred_visual_replies,
+    media_jobs,
+    memory_records,
+    metadata,
+)
+from youjian.storage.transcript import Transcripts
 
-CREATE TABLE IF NOT EXISTS avatar (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    mime_type TEXT NOT NULL,
-    data BLOB NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS media (
-    id TEXT NOT NULL UNIQUE,
-    mime_type TEXT NOT NULL,
-    data BLOB NOT NULL
-);
+def _pragma(option: str, value: str) -> str:
+    assignment = exp.EQ(this=exp.var(option), expression=exp.var(value))
+    return exp.Pragma(this=assignment).sql(dialect="sqlite")
 
-CREATE TABLE IF NOT EXISTS messages (
-    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-    id TEXT NOT NULL UNIQUE,
-    conversation_id TEXT NOT NULL REFERENCES conversations(id),
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-    created_at TEXT NOT NULL,
-    reply_to_message_id TEXT REFERENCES messages(id),
-    context_text TEXT,
-    parts TEXT NOT NULL
-);
 
-CREATE INDEX IF NOT EXISTS messages_by_conversation
-ON messages (conversation_id, sequence);
-
-CREATE TABLE IF NOT EXISTS sends (
-    conversation_id TEXT NOT NULL REFERENCES conversations(id),
-    idempotency_key TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    message_id TEXT NOT NULL REFERENCES messages(id),
-    PRIMARY KEY (conversation_id, idempotency_key)
-);
-
-CREATE TABLE IF NOT EXISTS visits (
-    conversation_id TEXT NOT NULL REFERENCES conversations(id),
-    idempotency_key TEXT NOT NULL,
-    id TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL,
-    greeting_message_id TEXT REFERENCES messages(id),
-    PRIMARY KEY (conversation_id, idempotency_key)
-);
-
-CREATE TABLE IF NOT EXISTS memories (
-    id TEXT NOT NULL UNIQUE,
-    key TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('fact', 'preference')),
-    fact TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS events (
-    id TEXT PRIMARY KEY,
-    title TEXT NOT NULL,
-    event_day TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    cancelled INTEGER NOT NULL DEFAULT 0,
-    greeted INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS reply_jobs (
-    message_sequence INTEGER PRIMARY KEY REFERENCES messages(sequence),
-    timezone TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS media_jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    conversation_id TEXT NOT NULL REFERENCES conversations(id),
-    user_message_id TEXT NOT NULL REFERENCES messages(id),
-    kind TEXT NOT NULL CHECK (kind IN ('audio', 'image', 'video')),
-    prompt TEXT NOT NULL,
-    voice_id TEXT,
-    keep_transcript INTEGER NOT NULL DEFAULT 0,
-    remote_id TEXT,
-    remote_base_url TEXT,
-    UNIQUE (user_message_id, kind)
-);
-
-CREATE INDEX IF NOT EXISTS media_jobs_by_kind ON media_jobs (kind, id);
-"""
+# SQLite's DBAPI has no connection option for WAL or foreign keys in Python 3.11.
+# Only these driver controls use SQLite syntax trees. Data access uses SQLAlchemy.
+_ENABLE_FOREIGN_KEYS = _pragma("foreign_keys", "ON")
+_ENABLE_WAL = _pragma("journal_mode", "WAL")
+_READ_TRANSACTION = exp.Transaction().sql(dialect="sqlite")
+_WRITE_TRANSACTION = exp.Transaction(this="IMMEDIATE").sql(dialect="sqlite")
 
 
 class Database:
@@ -104,36 +43,72 @@ class Database:
 
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / "youjian.sqlite3"
+        self.transcripts = Transcripts(data_dir)
+        self.engine = create_engine(
+            URL.create("sqlite+pysqlite", database=str(self.path)),
+            connect_args={"timeout": 5, "isolation_level": None, "check_same_thread": False},
+            poolclass=NullPool,
+            hide_parameters=True,
+        )
+        event.listen(self.engine, "connect", self._configure_connection)
+        event.listen(self.engine, "begin", self._begin)
+
+    @staticmethod
+    def _configure_connection(driver: sqlite3.Connection, record: ConnectionPoolEntry) -> None:
+        with closing(driver.cursor()) as cursor:
+            cursor.execute(_ENABLE_FOREIGN_KEYS)
+
+    @staticmethod
+    def _begin(connection: Connection) -> None:
+        write = connection.get_execution_options().get("youjian_write", False)
+        connection.exec_driver_sql(_WRITE_TRANSACTION if write else _READ_TRANSACTION)
 
     def initialize(self) -> None:
-        """Create the schema and the durable singleton conversation."""
+        """Initialize once per startup under the application's data directory lock."""
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
-        with self.read() as connection:
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript(SCHEMA)
+        with closing(self.engine.raw_connection()) as driver, closing(driver.cursor()) as cursor:
+            cursor.execute(_ENABLE_WAL)
+        with self.write() as connection:
+            inspector = inspect(connection)
+            import_memories = not inspector.has_table(memory_records.name)
+            migrations = Operations(MigrationContext.configure(connection))
+            if inspector.has_table("deferred_video_replies") and not inspector.has_table(
+                deferred_visual_replies.name
+            ):
+                migrations.rename_table("deferred_video_replies", deferred_visual_replies.name)
+            metadata.create_all(connection)
+            if media_jobs.c.framing.name not in {
+                col["name"] for col in inspect(connection).get_columns(media_jobs.name)
+            }:
+                migrations.add_column(media_jobs.name, Column("framing", Text))
+            self.transcripts.migrate(connection)
+            # create_all skips indexes when the table already exists in an earlier file.
+            for table in metadata.tables.values():
+                for index in table.indexes:
+                    index.create(connection, checkfirst=True)
             connection.execute(
-                "INSERT OR IGNORE INTO conversations (singleton, id) VALUES (1, ?)",
-                (str(uuid4()),),
+                insert(conversations).values(singleton=1, id=str(uuid4())).on_conflict_do_nothing()
             )
+            conversation_id = UUID(
+                connection.scalar(select(conversations.c.id).where(conversations.c.singleton == 1))
+            )
+            committed_end = self.transcripts.committed_end(connection, conversation_id)
+            self.transcripts.recover(conversation_id, committed_end)
+            initialize_pacing(connection, self.transcripts, conversation_id, committed_end)
+            if import_memories:
+                import_legacy_memories(connection)
 
     @contextmanager
-    def read(self) -> Iterator[sqlite3.Connection]:
-        """Open a connection and close it even when a request fails."""
-        connection = sqlite3.connect(
-            self.path, timeout=5, isolation_level=None, check_same_thread=False
-        )
-        connection.row_factory = sqlite3.Row
-        try:
-            connection.execute("PRAGMA foreign_keys = ON")
+    def read(self) -> Iterator[Connection]:
+        """Keep all reads in this scope on one consistent snapshot."""
+        with self.engine.connect() as connection, connection.begin():
             yield connection
-        finally:
-            connection.close()
 
     @contextmanager
-    def write(self) -> Iterator[sqlite3.Connection]:
-        """Serialize writes across each complete application transaction."""
-        with self.read() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            with connection:
+    def write(self) -> Iterator[Connection]:
+        """Reserve SQLite's writer slot before reading state for a mutation."""
+        with self.engine.connect() as connection:
+            connection.execution_options(youjian_write=True)
+            with connection.begin():
                 yield connection

@@ -22,12 +22,13 @@ from PIL import Image
 from youjian.main import create_app
 
 TEST_SERVICES = ("llm", "stt", "tts", "image", "video")
+FIXTURE_DIR = Path(__file__).with_name("fixtures")
 ASSET_DIR = Path(__file__).parents[1] / "src" / "youjian" / "assets"
 
 
-def short_image() -> bytes:
+def short_image(color: tuple[int, int, int] = (30, 140, 195)) -> bytes:
     stream = io.BytesIO()
-    Image.new("RGB", (6, 6), (30, 140, 195)).save(stream, format="PNG")
+    Image.new("RGB", (6, 6), color).save(stream, format="PNG")
     return stream.getvalue()
 
 
@@ -49,6 +50,48 @@ class MutableClock:
         return self.current
 
 
+def prompt_block(system: str, heading: str) -> list[dict]:
+    return json.loads(system.split(heading + "\n", 1)[1].splitlines()[0])
+
+
+def chat_stage(payload: dict) -> str:
+    system = payload["messages"][0]["content"]
+    if "【已有有效记忆（JSON）】" in system:
+        return "memory"
+    if "【已到跟进时间的事件】" in system:
+        return "visit_tool_result" if payload["messages"][-1]["role"] == "tool" else "visit"
+    if payload["messages"][-1]["role"] == "tool":
+        return "tool_result"
+    return "chat"
+
+
+def offered_tools(payload: dict) -> set[str]:
+    return {tool["function"]["name"] for tool in payload.get("tools", [])}
+
+
+def tool_reply(**prompts: str | dict[str, str] | None) -> dict:
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "test-call-" + name,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps(
+                        {"prompt": prompt, "framing": "scene"}
+                        if isinstance(prompt, str)
+                        else prompt or {},
+                        ensure_ascii=False,
+                    ),
+                },
+            }
+            for name, prompt in prompts.items()
+        ],
+    }
+
+
 class ProviderStub:
     """Capture actual HTTP wire shapes without connecting to a paid provider."""
 
@@ -56,10 +99,17 @@ class ProviderStub:
         self.calls: list[httpx.Request] = []
         self.failed_paths: set[str] = set()
         self.reply: Callable[[dict], str | dict] | None = None
+        self.extract: Callable[[list[dict], list[dict]], list[dict]] = lambda existing, turn: []
+        self.greet: Callable[[list[dict], list[dict]], dict] = lambda due, recent: {
+            "should_greet": True,
+            "resolved_event_ids": [due[0]["id"]],
+            "greeting_text": "那场面试聊得怎么样呀？",
+        }
+        self.send_visit_voice = False
         self.gates: dict[str, Event] = {}
         self.image = short_image()
         self.audio = (ASSET_DIR / "service-check.wav").read_bytes()
-        self.video = Path(__file__).with_name("fixtures").joinpath("clip.mp4").read_bytes()
+        self.video = (FIXTURE_DIR / "clip.mp4").read_bytes()
 
     async def request(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -72,20 +122,63 @@ class ProviderStub:
             return httpx.Response(500, json={"message": "provider-private-debug-token"})
         if path.endswith("/chat/completions"):
             payload = json.loads(request.content)
-            last_message = payload["messages"][-1]["content"]
-            if self.reply is not None:
-                content = self.reply(payload)
-            elif "重新进入聊天" in last_message:
-                content = "那场面试聊得怎么样呀？"
+            stage = chat_stage(payload)
+            system = payload["messages"][0]["content"]
+            last = payload["messages"][-1]
+            if stage == "memory":
+                changes = self.extract(
+                    prompt_block(system, "【已有有效记忆（JSON）】"),
+                    prompt_block(system, "【最新对话】"),
+                )
+                result = json.dumps({"operations": changes}, ensure_ascii=False)
+            elif (
+                stage == "visit"
+                and self.send_visit_voice
+                and "send_voice" in offered_tools(payload)
+            ):
+                result = tool_reply(send_voice=None)
+            elif stage in {"visit", "visit_tool_result"}:
+                result = json.dumps(
+                    self.greet(
+                        prompt_block(system, "【已到跟进时间的事件】"),
+                        prompt_block(system, "【最近 6 条对话】"),
+                    ),
+                    ensure_ascii=False,
+                )
+            elif self.reply:
+                result = self.reply(payload)
             else:
-                content = {"reply": "嗯，我听着呢。", "memories": [], "event": None, "media": []}
-            text = json.dumps(content, ensure_ascii=False) if isinstance(content, dict) else content
-            return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+                result = "嗯，我听着呢。"
+                if stage == "chat":
+                    offered = offered_tools(payload)
+                    for word, name in (("照片", "send_photo"), ("视频", "send_video")):
+                        if name in offered and word in last["content"]:
+                            result = tool_reply(**{name: last["content"]})
+                            break
+            message = (
+                result if isinstance(result, dict) else {"role": "assistant", "content": result}
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "id": "chat-test",
+                    "created": 0,
+                    "object": "chat.completion",
+                    "model": "test-llm",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": message,
+                            "finish_reason": "tool_calls" if message.get("tool_calls") else "stop",
+                        }
+                    ],
+                },
+            )
         if path.endswith("/audio/transcriptions"):
             return httpx.Response(200, json={"text": "我还是喜欢吃香菜。"})
         if path.endswith("/audio/speech"):
             return httpx.Response(200, content=self.audio, headers={"Content-Type": "audio/wav"})
-        if path.endswith("/images/generations"):
+        if path.endswith(("/images/generations", "/images/edits")):
             return httpx.Response(
                 200, json={"data": [{"b64_json": base64.b64encode(self.image).decode("ascii")}]}
             )
@@ -115,6 +208,14 @@ class ProviderStub:
         return TestClient(
             create_app(parent, clock=clock, provider_transport=httpx.MockTransport(self.request))
         )
+
+    def chat_calls(self, stage: str) -> list[httpx.Request]:
+        return [
+            request
+            for request in self.calls
+            if request.url.path.endswith("/chat/completions")
+            and chat_stage(json.loads(request.content)) == stage
+        ]
 
     def paths(self) -> list[str]:
         return [call.url.path for call in self.calls]

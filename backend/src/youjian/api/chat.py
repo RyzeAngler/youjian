@@ -16,8 +16,8 @@ from youjian.api.inputs import (
     upload,
     upload_schema,
 )
+from youjian.application.messages import SendInput
 from youjian.binary_media import AUDIO_UPLOAD_TYPES
-from youjian.chat_service import SendInput
 from youjian.models import (
     Conversation,
     ConversationList,
@@ -27,6 +27,7 @@ from youjian.models import (
     MessagePage,
     TextMessageInput,
 )
+from youjian.observability import event
 
 router = APIRouter()
 IdempotencyKey = Annotated[UUID, Header(alias="Idempotency-Key")]
@@ -65,7 +66,16 @@ async def messages(
     after: Annotated[str | None, Query(min_length=1)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ) -> MessagePage:
-    return services.chat.list_messages(conversation_id, before, after, limit)
+    page = services.chat.list_messages(conversation_id, before, after, limit)
+    if after is None or page.items:
+        event(
+            "chat.history.read",
+            conversation_id=str(conversation_id),
+            page_type="older" if before else "newer" if after else "initial",
+            message_count=len(page.items),
+            has_more=page.has_more,
+        )
+    return page
 
 
 @router.post(
@@ -107,4 +117,6 @@ async def send_message(
 
 @router.get("/memories", operation_id="listMemories")
 async def memories(services: Services) -> MemoryList:
-    return MemoryList(items=services.memories.current())
+    items = services.memories.current()
+    event("memory.list.read", memory_count=len(items))
+    return MemoryList(items=items)

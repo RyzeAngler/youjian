@@ -1,5 +1,7 @@
 # 「又见 (Youjian)」前端开发规格文档
 
+> 本文保留初版界面方案。现行版本使用「语音回复」和「视频发送」两个独立开关。开启语音后，小又每轮可选择文字或语音。当前页面行为及验收步骤见[聊天联调流程](chat-flows.md)。
+
 本文档面向前端工程实现，严格对齐同仓 `openapi.yaml`（Base URL: `/api/v1`）与已确认的视觉原型（方案 A · 静谧月光）。所有界面保持极简克制，**不展示任何多余的备注说明、操作引导文案或演示快进按钮**。
 
 ## 1. 技术栈与构建约定
@@ -110,7 +112,7 @@
 
 ## 5. 头像上传与回显
 
-聊天页和设置页通过 `GET /api/v1/settings/persona/avatar` 显示同一张头像，首次使用显示默认图。点击设置页头像后，选择一张 JPEG、PNG 或 WebP 图片（最大 5 MiB），用 `PUT /api/v1/settings/persona/avatar` 立即上传。请求体为 `multipart/form-data`，文件字段为 `file`。
+聊天页和设置页通过 `GET /api/v1/settings/persona/avatar` 显示同一张头像，默认播放随应用提供的 GIF。点击设置页头像后，选择一张 JPEG、PNG、GIF 或 WebP 图片（最大 5 MiB），用 `PUT /api/v1/settings/persona/avatar` 立即上传。请求体为 `multipart/form-data`，文件字段为 `file`。动图在页面上保留动画。自拍照片使用首帧作为人物参考，视频使用文字描述生成。
 
 收到 `204` 后重新读取头像并同步更新两处显示。取消选择或上传失败时保留原头像。角色名字、人物设定和对话示例由底部保存按钮单独提交。
 

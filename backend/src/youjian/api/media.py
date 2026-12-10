@@ -84,7 +84,7 @@ async def media(
 
 @router.get("/settings/persona/avatar", operation_id="getPersonaAvatar", response_class=Response)
 async def avatar(services: Services) -> Response:
-    content = services.media.get_avatar() or services.default_avatar
+    content = services.current_avatar()
     return Response(
         content=content.data,
         media_type=content.mime_type,

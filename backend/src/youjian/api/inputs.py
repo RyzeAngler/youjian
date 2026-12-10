@@ -20,7 +20,7 @@ Model = TypeVar("Model", bound=BaseModel)
 
 
 class MultipartBodyTooLarge(MultiPartException):
-    pass
+    """Stop multipart parsing when the incoming stream exceeds the upload limit."""
 
 
 def media_type(header: str | None) -> str:
@@ -92,7 +92,7 @@ async def upload(
         mime_type = media_type(file.content_type)
         if mime_type not in permitted:
             if field == "file":
-                raise unsupported("请选择 JPEG、PNG 或 WebP 图片。")
+                raise unsupported("请选择 JPEG、PNG、GIF 或 WebP 图片。")
             raise unsupported("请发送 WebM、MP4、Ogg 或 WAV 格式的录音。")
         data = await file.read(limit + 1)
         if len(data) > limit:

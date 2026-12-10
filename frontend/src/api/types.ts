@@ -11,7 +11,6 @@ export interface ConversationVisit {
 
 export const serviceNames = ['llm', 'stt', 'tts', 'image', 'video'] as const
 export type ServiceName = (typeof serviceNames)[number]
-export type ReplyMode = 'text' | 'audio' | 'both'
 
 export interface MediaRef {
   id: string
@@ -58,6 +57,9 @@ export interface MemoryItem {
   kind: 'preference' | 'fact' | 'event'
   fact: string
   updated_at: string
+  event_at?: string | null
+  follow_up_after?: string | null
+  status?: 'pending' | 'followed_up' | null
 }
 
 export interface ServiceConfigView {
@@ -72,6 +74,11 @@ export interface ServiceConfigPatch {
   api_key?: string | null
 }
 
+export interface VoiceOption {
+  id: string
+  label: string
+}
+
 export interface DialogueExample {
   user: string
   assistant: string
@@ -84,7 +91,8 @@ export interface Persona {
 }
 
 export interface Settings {
-  reply_mode: ReplyMode
+  voice_enabled: boolean
+  video_enabled: boolean
   voice_id: string | null
   timezone: string
   persona: Persona
@@ -92,7 +100,8 @@ export interface Settings {
 }
 
 export interface SettingsPatch {
-  reply_mode?: ReplyMode
+  voice_enabled?: boolean
+  video_enabled?: boolean
   voice_id?: string | null
   timezone?: string
   persona?: Partial<Persona>

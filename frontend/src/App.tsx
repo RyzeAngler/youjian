@@ -1,13 +1,13 @@
 import { Navigate, useLocation } from 'react-router-dom'
-import { useAvatar } from './hooks/useAvatar'
-import { useSettings } from './hooks/useSettings'
-import { useToast } from './hooks/useToast'
-import { ChatPage } from './pages/ChatPage'
-import { SettingsPage } from './pages/SettingsPage'
+import { useAvatar } from './settings/useAvatar'
+import { useSettings } from './settings/useSettings'
+import { useToast } from './shared/useToast'
+import { ChatPage } from './chat/ChatPage'
+import { SettingsPage } from './settings/SettingsPage'
 
 export function App() {
   const { pathname } = useLocation()
-  const { settings, load, update } = useSettings()
+  const { settings, ttsRevision, load, update } = useSettings()
   const avatar = useAvatar()
   const toast = useToast()
   const isChat = pathname === '/'
@@ -26,7 +26,7 @@ export function App() {
       </div>
       <ChatPage active={isChat} avatar={avatar.url} settings={settings} loadSettings={load} showToast={toast.show} />
       {isSettings && (
-        <SettingsPage settings={settings} loadSettings={load} update={update} avatar={avatar.url}
+        <SettingsPage settings={settings} ttsRevision={ttsRevision} loadSettings={load} update={update} avatar={avatar.url}
           uploadAvatar={avatar.upload} showToast={toast.show}
         />
       )}

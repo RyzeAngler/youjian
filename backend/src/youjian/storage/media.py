@@ -1,12 +1,16 @@
 """Store binary media and read large responses without loading full blobs."""
 
-import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+from sqlalchemy import Connection, column, func, select
+from sqlalchemy.dialects.sqlite import insert
+
 from youjian.models import ApiError, MediaContent, MediaRef
 from youjian.storage.database import Database
+from youjian.storage.schema import avatar as avatar_table
+from youjian.storage.schema import media
 
 
 @dataclass(frozen=True)
@@ -16,12 +20,11 @@ class MediaLocation:
     length: int
 
 
-def save_media(connection: sqlite3.Connection, content: MediaContent) -> MediaRef:
+def save_media(connection: Connection, content: MediaContent) -> MediaRef:
     """Insert a media blob using the caller's transaction."""
     media_id = uuid4()
     connection.execute(
-        "INSERT INTO media (id, mime_type, data) VALUES (?, ?, ?)",
-        (str(media_id), content.mime_type, content.data),
+        media.insert().values(id=str(media_id), mime_type=content.mime_type, data=content.data)
     )
     return MediaRef(id=media_id, mime_type=content.mime_type, url=f"/api/v1/media/{media_id}")
 
@@ -39,7 +42,9 @@ class MediaStore:
         """Return database coordinates and response metadata for the immutable blob."""
         with self.database.read() as connection:
             row = connection.execute(
-                "SELECT rowid, mime_type, length(data) FROM media WHERE id = ?", (str(media_id),)
+                select(column("rowid"), media.c.mime_type, func.length(media.c.data)).where(
+                    media.c.id == str(media_id)
+                )
             ).fetchone()
         if row is None:
             raise ApiError(404, "not_found", "这段媒体不存在。")
@@ -49,7 +54,9 @@ class MediaStore:
         """Stream a contiguous slice in bounded chunks."""
         with (
             self.database.read() as connection,
-            connection.blobopen("media", "data", row_id, readonly=True) as blob,
+            connection.connection.driver_connection.blobopen(
+                media.name, "data", row_id, readonly=True
+            ) as blob,
         ):
             blob.seek(offset)
             while length:
@@ -62,17 +69,26 @@ class MediaStore:
     def get_avatar(self) -> MediaContent | None:
         """Read the current uploaded avatar, if present."""
         with self.database.read() as connection:
-            row = connection.execute(
-                "SELECT data, mime_type FROM avatar WHERE singleton = 1"
-            ).fetchone()
+            row = (
+                connection.execute(
+                    select(avatar_table.c.data, avatar_table.c.mime_type).where(
+                        avatar_table.c.singleton == 1
+                    )
+                )
+                .mappings()
+                .first()
+            )
         return MediaContent(row["data"], row["mime_type"]) if row is not None else None
 
     def replace_avatar(self, avatar: MediaContent) -> None:
         """Replace the avatar with an already validated image in one transaction."""
         with self.database.write() as connection:
+            save = insert(avatar_table).values(
+                singleton=1, mime_type=avatar.mime_type, data=avatar.data
+            )
             connection.execute(
-                """INSERT INTO avatar (singleton, mime_type, data) VALUES (1, ?, ?)
-                   ON CONFLICT (singleton) DO UPDATE
-                       SET mime_type = excluded.mime_type, data = excluded.data""",
-                (avatar.mime_type, avatar.data),
+                save.on_conflict_do_update(
+                    index_elements=[avatar_table.c.singleton],
+                    set_={"mime_type": save.excluded.mime_type, "data": save.excluded.data},
+                )
             )
